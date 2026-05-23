@@ -132,6 +132,30 @@ def get_tracks(session: BrowserSession):
         return jsonify({"error": f"Error fetching tracks: {str(e)}"}), 500
     
     
+@app.route('/api/search', methods=['GET'])
+@requires_tidal_auth
+def search_tracks(session: BrowserSession):
+    """
+    Search TIDAL for tracks matching the given query.
+    """
+    import tidalapi
+
+    try:
+        query = request.args.get('query', default='', type=str).strip()
+        if not query:
+            return jsonify({"error": "Missing 'query' parameter"}), 400
+
+        limit = bound_limit(request.args.get('limit', default=20, type=int))
+
+        results = session.search(query, models=[tidalapi.media.Track], limit=limit)
+        tracks = results.get('tracks', []) or []
+        track_list = [format_track_data(track) for track in tracks]
+
+        return jsonify({"query": query, "tracks": track_list, "total": len(track_list)})
+    except Exception as e:
+        return jsonify({"error": f"Error searching tracks: {str(e)}"}), 500
+
+
 @app.route('/api/recommendations/track/<track_id>', methods=['GET'])
 @requires_tidal_auth
 def get_track_recommendations(track_id: str, session: BrowserSession):

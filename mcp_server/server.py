@@ -48,6 +48,75 @@ def tidal_login() -> dict:
         }
     
 @mcp.tool()
+def search_tracks(query: str, limit: int = 20) -> dict:
+    """
+    Search TIDAL's catalog for tracks matching a query string.
+
+    USE THIS TOOL WHENEVER A USER ASKS FOR:
+    - "Find the track '<title>' by '<artist>'"
+    - "Search TIDAL for ..."
+    - "Look up this song on TIDAL"
+    - Any request that requires resolving a song/artist name into a TIDAL track ID
+      (e.g. before creating a playlist or getting recommendations from a specific track)
+
+    The returned track IDs can be passed to create_tidal_playlist or recommend_tracks.
+
+    Args:
+        query: Free-text search query (e.g. "Bohemian Rhapsody Queen").
+        limit: Maximum number of results to return (default: 20, max: 50).
+
+    Returns:
+        A dictionary containing the query and a list of matching tracks with
+        their TIDAL id, title, artist, album, duration, and url.
+    """
+    try:
+        auth_check = requests.get(f"{FLASK_APP_URL}/api/auth/status")
+        auth_data = auth_check.json()
+
+        if not auth_data.get("authenticated", False):
+            return {
+                "status": "error",
+                "message": "You need to login to TIDAL first before searching. Please use the tidal_login() function."
+            }
+
+        if not query or not query.strip():
+            return {
+                "status": "error",
+                "message": "A non-empty search query is required."
+            }
+
+        response = requests.get(
+            f"{FLASK_APP_URL}/api/search",
+            params={"query": query, "limit": limit}
+        )
+
+        if response.status_code == 200:
+            data = response.json()
+            return {
+                "status": "success",
+                "query": data.get("query", query),
+                "tracks": data.get("tracks", []),
+                "total": data.get("total", 0),
+            }
+        elif response.status_code == 401:
+            return {
+                "status": "error",
+                "message": "Not authenticated with TIDAL. Please login first using tidal_login()."
+            }
+        else:
+            error_data = response.json()
+            return {
+                "status": "error",
+                "message": f"Failed to search tracks: {error_data.get('error', 'Unknown error')}"
+            }
+    except Exception as e:
+        return {
+            "status": "error",
+            "message": f"Failed to connect to TIDAL search service: {str(e)}"
+        }
+
+
+@mcp.tool()
 def get_favorite_tracks(limit: int = 20) -> dict:
     """
     Retrieves tracks from the user's TIDAL account favorites.
