@@ -605,6 +605,182 @@ def get_playlist_tracks(playlist_id: str, limit: int = 100) -> dict:
     
 
 @mcp.tool()
+def add_tracks_to_playlist(playlist_id: str, track_ids: list, position: int = -1, allow_duplicates: bool = False) -> dict:
+    """
+    Adds one or more tracks to an existing TIDAL playlist.
+
+    USE THIS TOOL WHENEVER A USER ASKS FOR:
+    - "Add this song to my playlist"
+    - "Append these tracks to my playlist"
+    - "Insert this track at position N in my playlist"
+    - Any request to add songs to an existing playlist (without creating a new one)
+
+    The playlist must be owned by the current user. Use get_user_playlists() to look up
+    playlist IDs and search_tracks() to resolve song names into track IDs.
+
+    Args:
+        playlist_id: The TIDAL playlist UUID to add tracks to.
+        track_ids: List of TIDAL track IDs to add.
+        position: 0-based index at which to insert the tracks. Use -1 (default) to append.
+        allow_duplicates: If False (default), tracks already present in the playlist are skipped.
+
+    Returns:
+        A dictionary with the IDs that were actually added and the new total track count.
+    """
+    try:
+        auth_check = requests.get(f"{FLASK_APP_URL}/api/auth/status")
+        if not auth_check.json().get("authenticated", False):
+            return {
+                "status": "error",
+                "message": "You need to login to TIDAL first. Please use the tidal_login() function."
+            }
+
+        if not playlist_id:
+            return {"status": "error", "message": "A playlist ID is required."}
+        if not track_ids or not isinstance(track_ids, list):
+            return {"status": "error", "message": "You must provide a non-empty list of track IDs."}
+
+        payload = {
+            "track_ids": track_ids,
+            "position": position,
+            "allow_duplicates": allow_duplicates,
+        }
+        response = requests.post(
+            f"{FLASK_APP_URL}/api/playlists/{playlist_id}/tracks",
+            json=payload,
+        )
+
+        if response.status_code == 200:
+            return response.json()
+        elif response.status_code == 404:
+            return {"status": "error", "message": f"Playlist with ID {playlist_id} not found."}
+        elif response.status_code == 403:
+            return {"status": "error", "message": "This playlist is not editable (not owned by the current user)."}
+        else:
+            error_data = response.json()
+            return {
+                "status": "error",
+                "message": f"Failed to add tracks: {error_data.get('error', 'Unknown error')}"
+            }
+    except Exception as e:
+        return {"status": "error", "message": f"Failed to connect to TIDAL playlist service: {str(e)}"}
+
+
+@mcp.tool()
+def remove_tracks_from_playlist(playlist_id: str, track_ids: list) -> dict:
+    """
+    Removes one or more tracks from a TIDAL playlist by track ID.
+
+    USE THIS TOOL WHENEVER A USER ASKS FOR:
+    - "Remove this song from my playlist"
+    - "Take these tracks out of my playlist"
+    - "Delete songs from my playlist" (but not the playlist itself)
+
+    The playlist must be owned by the current user. Track IDs that aren't in the playlist
+    are reported back in `not_found` rather than raising an error.
+
+    Args:
+        playlist_id: The TIDAL playlist UUID to remove tracks from.
+        track_ids: List of TIDAL track IDs to remove.
+
+    Returns:
+        A dictionary with the removed IDs, any IDs not found in the playlist, and the new total track count.
+    """
+    try:
+        auth_check = requests.get(f"{FLASK_APP_URL}/api/auth/status")
+        if not auth_check.json().get("authenticated", False):
+            return {
+                "status": "error",
+                "message": "You need to login to TIDAL first. Please use the tidal_login() function."
+            }
+
+        if not playlist_id:
+            return {"status": "error", "message": "A playlist ID is required."}
+        if not track_ids or not isinstance(track_ids, list):
+            return {"status": "error", "message": "You must provide a non-empty list of track IDs."}
+
+        response = requests.delete(
+            f"{FLASK_APP_URL}/api/playlists/{playlist_id}/tracks",
+            json={"track_ids": track_ids},
+        )
+
+        if response.status_code == 200:
+            return response.json()
+        elif response.status_code == 404:
+            return response.json()
+        elif response.status_code == 403:
+            return {"status": "error", "message": "This playlist is not editable (not owned by the current user)."}
+        else:
+            error_data = response.json()
+            return {
+                "status": "error",
+                "message": f"Failed to remove tracks: {error_data.get('error', 'Unknown error')}"
+            }
+    except Exception as e:
+        return {"status": "error", "message": f"Failed to connect to TIDAL playlist service: {str(e)}"}
+
+
+@mcp.tool()
+def move_playlist_track(playlist_id: str, track_id: str, position: int) -> dict:
+    """
+    Re-orders a track within a TIDAL playlist by moving it to a new position.
+
+    USE THIS TOOL WHENEVER A USER ASKS FOR:
+    - "Move this song to the top of the playlist"
+    - "Re-order my playlist so X comes before Y"
+    - "Put this track at position N"
+    - Any request to change the order of tracks within a playlist
+
+    To re-order a whole playlist, call this tool repeatedly — once per track that needs
+    to move — applying the moves in order from the target position 0 upward, so each
+    subsequent move places its track immediately after the previously placed ones.
+
+    Args:
+        playlist_id: The TIDAL playlist UUID.
+        track_id: The TIDAL track ID of the track to move (must already be in the playlist).
+        position: New 0-based index for the track. Negative values or values >= track count
+                  move the track to the end.
+
+    Returns:
+        A dictionary indicating success and the playlist's new track count.
+    """
+    try:
+        auth_check = requests.get(f"{FLASK_APP_URL}/api/auth/status")
+        if not auth_check.json().get("authenticated", False):
+            return {
+                "status": "error",
+                "message": "You need to login to TIDAL first. Please use the tidal_login() function."
+            }
+
+        if not playlist_id:
+            return {"status": "error", "message": "A playlist ID is required."}
+        if track_id is None:
+            return {"status": "error", "message": "A track ID is required."}
+        if not isinstance(position, int):
+            return {"status": "error", "message": "position must be an integer."}
+
+        response = requests.post(
+            f"{FLASK_APP_URL}/api/playlists/{playlist_id}/tracks/move",
+            json={"track_id": track_id, "position": position},
+        )
+
+        if response.status_code == 200:
+            return response.json()
+        elif response.status_code == 404:
+            return response.json()
+        elif response.status_code == 403:
+            return {"status": "error", "message": "This playlist is not editable (not owned by the current user)."}
+        else:
+            error_data = response.json()
+            return {
+                "status": "error",
+                "message": f"Failed to move track: {error_data.get('error', 'Unknown error')}"
+            }
+    except Exception as e:
+        return {"status": "error", "message": f"Failed to connect to TIDAL playlist service: {str(e)}"}
+
+
+@mcp.tool()
 def delete_tidal_playlist(playlist_id: str) -> dict:
     """
     Deletes a TIDAL playlist by its ID.

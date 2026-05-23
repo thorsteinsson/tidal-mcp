@@ -382,6 +382,146 @@ def get_playlist_tracks(playlist_id: str, session: BrowserSession):
         return jsonify({"error": f"Error fetching playlist tracks: {str(e)}"}), 500
     
 
+@app.route('/api/playlists/<playlist_id>/tracks', methods=['POST'])
+@requires_tidal_auth
+def add_tracks_to_playlist(playlist_id: str, session: BrowserSession):
+    """
+    Add one or more tracks to a TIDAL playlist.
+
+    Expected JSON payload:
+    {
+        "track_ids": [123456789, 987654321, ...],
+        "position": 0,                # optional, default: append to end
+        "allow_duplicates": false     # optional, default: false
+    }
+    """
+    try:
+        request_data = request.get_json() or {}
+        track_ids = request_data.get('track_ids')
+        if not track_ids or not isinstance(track_ids, list):
+            return jsonify({"error": "Missing or invalid 'track_ids' (must be a non-empty list)"}), 400
+
+        position = request_data.get('position', -1)
+        allow_duplicates = bool(request_data.get('allow_duplicates', False))
+
+        playlist = session.playlist(playlist_id)
+        if not playlist:
+            return jsonify({"error": f"Playlist with ID {playlist_id} not found"}), 404
+        if not hasattr(playlist, 'add'):
+            return jsonify({"error": "This playlist is not editable (not owned by the current user)"}), 403
+
+        added = playlist.add(
+            [str(tid) for tid in track_ids],
+            allow_duplicates=allow_duplicates,
+            position=position,
+        )
+
+        return jsonify({
+            "status": "success",
+            "message": f"Added {len(added)} track(s) to playlist {playlist_id}",
+            "added_track_ids": added,
+            "track_count": playlist.num_tracks,
+        })
+    except Exception as e:
+        return jsonify({"error": f"Error adding tracks: {str(e)}"}), 500
+
+
+@app.route('/api/playlists/<playlist_id>/tracks', methods=['DELETE'])
+@requires_tidal_auth
+def remove_tracks_from_playlist(playlist_id: str, session: BrowserSession):
+    """
+    Remove one or more tracks from a TIDAL playlist by their track IDs.
+
+    Expected JSON payload:
+    {
+        "track_ids": [123456789, 987654321, ...]
+    }
+    """
+    try:
+        request_data = request.get_json(silent=True) or {}
+        track_ids = request_data.get('track_ids')
+        if not track_ids or not isinstance(track_ids, list):
+            return jsonify({"error": "Missing or invalid 'track_ids' (must be a non-empty list)"}), 400
+
+        playlist = session.playlist(playlist_id)
+        if not playlist:
+            return jsonify({"error": f"Playlist with ID {playlist_id} not found"}), 404
+        if not hasattr(playlist, 'tracks') or not hasattr(playlist, 'remove_by_indices'):
+            return jsonify({"error": "This playlist is not editable (not owned by the current user)"}), 403
+
+        # Resolve all indices up front so the indices stay valid for a single bulk delete
+        current_ids = [str(t.id) for t in playlist.tracks()]
+        wanted = {str(tid) for tid in track_ids}
+        indices = [i for i, tid in enumerate(current_ids) if tid in wanted]
+        removed_ids = [current_ids[i] for i in indices]
+        not_found = [tid for tid in (str(t) for t in track_ids) if tid not in current_ids]
+
+        if not indices:
+            return jsonify({
+                "status": "error",
+                "message": "None of the supplied track IDs are in this playlist",
+                "not_found": not_found,
+            }), 404
+
+        ok = playlist.remove_by_indices(indices)
+        if not ok:
+            return jsonify({"error": "TIDAL rejected the remove request"}), 500
+
+        return jsonify({
+            "status": "success",
+            "message": f"Removed {len(removed_ids)} track(s) from playlist {playlist_id}",
+            "removed_track_ids": removed_ids,
+            "not_found": not_found,
+            "track_count": playlist.num_tracks,
+        })
+    except Exception as e:
+        return jsonify({"error": f"Error removing tracks: {str(e)}"}), 500
+
+
+@app.route('/api/playlists/<playlist_id>/tracks/move', methods=['POST'])
+@requires_tidal_auth
+def move_playlist_track(playlist_id: str, session: BrowserSession):
+    """
+    Move a track within a TIDAL playlist to a new position.
+
+    Expected JSON payload:
+    {
+        "track_id": 123456789,   # the track to move
+        "position": 3            # new 0-based index (negative or >= length appends)
+    }
+    """
+    try:
+        request_data = request.get_json() or {}
+        track_id = request_data.get('track_id')
+        position = request_data.get('position')
+
+        if track_id is None:
+            return jsonify({"error": "Missing 'track_id' in request body"}), 400
+        if position is None or not isinstance(position, int):
+            return jsonify({"error": "Missing or invalid 'position' (must be an integer)"}), 400
+
+        playlist = session.playlist(playlist_id)
+        if not playlist:
+            return jsonify({"error": f"Playlist with ID {playlist_id} not found"}), 404
+        if not hasattr(playlist, 'move_by_id'):
+            return jsonify({"error": "This playlist is not editable (not owned by the current user)"}), 403
+
+        ok = playlist.move_by_id(str(track_id), position)
+        if not ok:
+            return jsonify({
+                "status": "error",
+                "message": f"Could not move track {track_id} — it may not exist in this playlist"
+            }), 404
+
+        return jsonify({
+            "status": "success",
+            "message": f"Moved track {track_id} to position {position}",
+            "track_count": playlist.num_tracks,
+        })
+    except Exception as e:
+        return jsonify({"error": f"Error moving track: {str(e)}"}), 500
+
+
 @app.route('/api/playlists/<playlist_id>', methods=['DELETE'])
 @requires_tidal_auth
 def delete_playlist(playlist_id: str, session: BrowserSession):
